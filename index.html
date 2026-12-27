@@ -63,6 +63,7 @@
       <div class="row">
         <input id="dir-path" type="text" placeholder="Ví dụ: D:\DuAn_CNTT_ATTT\SecretShield\samples">
         <button class="primary" id="btn-scan-dir">Quét thư mục</button>
+        <button id="btn-scan-staged">Quét Git Staged (Pre-commit)</button>
       </div>
     </section>
 
@@ -72,7 +73,8 @@
       <div class="row" style="margin-top:10px">
         <button class="primary" id="btn-scan-text">Quét đoạn mã</button>
         <button id="btn-demo">Nạp mẫu mã nguồn rò rỉ</button>
-        <button id="btn-html" disabled>Xuất báo cáo HTML</button>
+        <button id="btn-html" disabled>Xuất HTML</button>
+        <button id="btn-sarif" disabled>Xuất SARIF 2.1</button>
         <button id="btn-json" disabled>Xuất JSON</button>
       </div>
     </section>
@@ -117,6 +119,7 @@
       $("k-high").textContent = r.summary.counts.HIGH || 0;
       $("k-med").textContent = r.summary.counts.MEDIUM || 0;
       $("btn-html").disabled = false;
+      $("btn-sarif").disabled = false;
       $("btn-json").disabled = false;
 
       $("findings-body").innerHTML = r.findings.length ? r.findings.map((f) => `
@@ -141,6 +144,18 @@
     }
 
     $("btn-scan-dir").onclick = () => callApi("/api/scan-dir", { path: $("dir-path").value });
+    $("btn-scan-staged").onclick = () => callApi("/api/scan-staged", { path: $("dir-path").value });
+    $("btn-sarif").onclick = async () => {
+      const res = await fetch("/api/export-sarif", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ report: currentReport }),
+      });
+      if (!res.ok) return alert("Không thể xuất SARIF.");
+      const url = URL.createObjectURL(new Blob([await res.text()], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = "SecretShield.sarif"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
     $("btn-scan-text").onclick = () => callApi("/api/scan-text", { code: $("code-input").value, filename: "pasted-snippet.js" });
     $("btn-demo").onclick = async () => {
       const r = await fetch("/api/demo").then((x) => x.json());

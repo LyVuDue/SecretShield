@@ -3,7 +3,25 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { scanText, scanDirectory, shannonEntropy, maskSecret, renderHtmlReport } = require("./engine");
+const { scanText, scanDirectory, shannonEntropy, maskSecret, renderHtmlReport, renderSarifReport } = require("./engine");
+
+test("generates valid SARIF 2.1.0 output and detects Bearer/npm/Discord tokens", () => {
+  const sample = [
+    'const h = { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9_abcdef1234567890" };',
+    'const npm = "npm_1234567890abcdef1234567890abcdef1234";',
+    'const hook = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz1234567890";',
+  ].join("\n");
+  const findings = scanText(sample, "ci.js");
+  const ids = new Set(findings.map((f) => f.ruleId));
+  assert.ok(ids.has("SEC-BEARER-TOKEN"));
+  assert.ok(ids.has("SEC-NPM-TOKEN"));
+  assert.ok(ids.has("SEC-DISCORD-WEBHOOK"));
+
+  const sarif = renderSarifReport({ findings });
+  assert.equal(sarif.version, "2.1.0");
+  assert.equal(sarif.runs[0].tool.driver.name, "SecretShield");
+  assert.equal(sarif.runs[0].results.length, findings.length);
+});
 
 test("detects AWS, GitHub PAT, DB URI, hardcoded secret, and high-entropy token while respecting ignore", () => {
   const sampleFile = path.join(__dirname, "samples", "vulnerable-app.js");

@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 
 /**
  * SecretShield — DevSecOps Secret & API Key Leak Scanner
@@ -92,6 +93,35 @@ const RULES = [
     title: "Hardcoded JSON Web Token (JWT)",
     regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
     remediation: "Không hardcode JWT trong mã nguồn hoặc test fixture thật; sử dụng token sinh động lúc chạy.",
+  },
+  {
+    id: "SEC-NPM-TOKEN",
+    severity: "CRITICAL",
+    title: "npm Access / Publish Token",
+    regex: /\bnpm_[A-Za-z0-9]{36}\b/g,
+    remediation: "Thu hồi token trên npmjs.com và lưu vào GitHub Actions Secrets.",
+  },
+  {
+    id: "SEC-DISCORD-WEBHOOK",
+    severity: "HIGH",
+    title: "Discord Webhook URL",
+    regex: /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{30,}/g,
+    remediation: "Xóa và tạo lại Webhook trong Discord Server Settings, nạp qua biến môi trường.",
+  },
+  {
+    id: "SEC-AZURE-CONNSTR",
+    severity: "CRITICAL",
+    title: "Azure Storage Connection String (AccountKey)",
+    regex: /DefaultEndpointsProtocol=https;AccountName=[^;\s]+;AccountKey=[A-Za-z0-9+/=]{20,}/g,
+    remediation: "Rotate Storage Account Key trên Azure Portal và chuyển sang Managed Identity.",
+  },
+  {
+    id: "SEC-BEARER-TOKEN",
+    severity: "HIGH",
+    title: "Hardcoded Authorization Bearer Token",
+    regex: /Authorization["']?\s*[:=]\s*["']Bearer\s+([A-Za-z0-9._-]{24,})["']/gi,
+    captureGroup: 1,
+    remediation: "Không hardcode Bearer token trong header; nạp động từ secret store lúc runtime.",
   },
   {
     id: "SEC-HARDCODED-PASS",
@@ -314,4 +344,89 @@ table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}th,td{b
 </body></html>`;
 }
 
-module.exports = { scanText, scanDirectory, shannonEntropy, maskSecret, summarizeReport, renderHtmlReport };
+function scanGitStaged(repoDir = process.cwd()) {
+  const root = path.resolve(repoDir);
+  let diff = "";
+  try {
+    diff = execFileSync("git", ["-C", root, "diff", "--cached", "-U0", "--no-color"], { encoding: "utf8", maxBuffer: 5 * 1024 * 1024 });
+  } catch (err) {
+    throw new Error(`Không thể đọc git staged diff tại ${root}: ${err.message}`);
+  }
+  const findings = [];
+  let currentFile = "staged-diff";
+  let currentLine = 0;
+  let scannedFiles = new Set();
+
+  for (const rawLine of diff.split(/\r?\n/)) {
+    if (rawLine.startsWith("+++ b/")) {
+      currentFile = rawLine.slice(6).trim();
+      scannedFiles.add(currentFile);
+      continue;
+    }
+    const hunk = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
+    if (hunk) {
+      currentLine = Number(hunk[1]) - 1;
+      continue;
+    }
+    if (rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
+      currentLine++;
+      const addedText = rawLine.slice(1);
+      for (const f of scanText(addedText, currentFile)) {
+        f.line = currentLine;
+        findings.push(f);
+      }
+    }
+  }
+  return summarizeReport(`${root} (git staged)`, scannedFiles.size, 0, findings);
+}
+
+function renderSarifReport(report) {
+  const sevMap = { CRITICAL: "error", HIGH: "error", MEDIUM: "warning", LOW: "note" };
+  const ruleMap = new Map();
+  for (const r of RULES) {
+    ruleMap.set(r.id, {
+      id: r.id,
+      name: r.title,
+      shortDescription: { text: r.title },
+      help: { text: r.remediation },
+      defaultConfiguration: { level: sevMap[r.severity] || "warning" },
+    });
+  }
+  ruleMap.set("SEC-HIGH-ENTROPY", {
+    id: "SEC-HIGH-ENTROPY",
+    name: "High-Entropy Secret Candidate",
+    shortDescription: { text: "High-entropy secret assigned to sensitive variable" },
+    defaultConfiguration: { level: "warning" },
+  });
+
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "SecretShield",
+            version: "2.0.0",
+            rules: Array.from(ruleMap.values()),
+          },
+        },
+        results: (report.findings || []).map((f) => ({
+          ruleId: f.ruleId,
+          level: sevMap[f.severity] || "warning",
+          message: { text: `${f.title}: ${f.maskedMatch} (entropy=${f.entropy})` },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.file },
+                region: { startLine: Math.max(1, Number(f.line || 1)) },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+}
+
+module.exports = { scanText, scanDirectory, scanGitStaged, shannonEntropy, maskSecret, summarizeReport, renderHtmlReport, renderSarifReport };

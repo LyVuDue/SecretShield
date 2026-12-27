@@ -4,7 +4,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { scanText, scanDirectory, summarizeReport, renderHtmlReport } = require("./engine");
+const { scanText, scanDirectory, scanGitStaged, summarizeReport, renderHtmlReport, renderSarifReport } = require("./engine");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT || 4103);
@@ -70,6 +70,24 @@ const server = http.createServer(async (req, res) => {
       const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
       if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn thư mục." });
       return sendJson(res, 200, scanDirectory(rawPath));
+    }
+    if (req.method === "POST" && u.pathname === "/api/scan-staged") {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
+      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      return sendJson(res, 200, scanGitStaged(rawPath));
+    }
+    if (req.method === "POST" && u.pathname === "/api/export-sarif") {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      if (!body.report || !Array.isArray(body.report.findings)) {
+        return sendJson(res, 400, { error: "Thiếu dữ liệu báo cáo hợp lệ." });
+      }
+      const sarif = JSON.stringify(renderSarifReport(body.report), null, 2);
+      res.writeHead(200, {
+        "Content-Type": "application/sarif+json; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="SecretShield.sarif"',
+      });
+      return res.end(sarif);
     }
     if (req.method === "POST" && u.pathname === "/api/export-html") {
       const body = JSON.parse((await readBody(req)) || "{}");
