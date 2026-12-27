@@ -153,12 +153,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ report: currentReport }),
       });
-      const blob = new Blob([await res.text()], { type: "text/html" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "SecretShield-Report.html"; a.click();
+      if (!res.ok) return alert("Không thể xuất báo cáo HTML.");
+      const url = URL.createObjectURL(new Blob([await res.text()], { type: "text/html" }));
+      const a = document.createElement("a"); a.href = url; a.download = "SecretShield-Report.html"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     $("btn-json").onclick = () => {
-      const blob = new Blob([JSON.stringify(currentReport, null, 2)], { type: "application/json" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "SecretShield-Report.json"; a.click();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(currentReport, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = "SecretShield-Report.json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
   </script>
 </body>
