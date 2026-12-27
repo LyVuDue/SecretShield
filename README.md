@@ -1,20 +1,19 @@
 # SecretShield — DevSecOps Secret & API Key Leak Scanner
 
-Công cụ quét rò rỉ thông tin nhạy cảm (API Key, Access Token, Private Key, Database URI, mật khẩu hardcode) trong mã nguồn và tệp cấu hình, tích hợp sẵn **Shannon Entropy** và quy trình **GitHub Actions CI/CD**.
+Công cụ quét rò rỉ khóa bí mật trong mã nguồn, tệp `.env` và `git diff --cached` (pre-commit), kết hợp **15 bộ luật Regex độ chính xác cao** cùng thuật toán **Shannon Entropy**, hỗ trợ xuất chuẩn **SARIF 2.1.0** cho GitHub Code Scanning.
 
 ## Tính năng chính
-- **11 bộ luật nhận diện chuyên sâu:** AWS Access Key, PEM Private Key, GitHub PAT, OpenAI/LLM Key, Stripe Key, GCP API Key, Slack Token/Webhook, Telegram Bot Token, Database URI có mật khẩu, JWT, mật khẩu hardcode.
-- **Phát hiện Entropy cao (Shannon Entropy >= 3.85):** Tự động bắt các chuỗi bí mật tùy chỉnh mà regex thông thường dễ bỏ sót.
-- **Tự động che giấu (Secret Masking):** Báo cáo chỉ hiển thị 4 ký tự đầu/cuối (`AKIA...MPLE`), không làm lộ lại bí mật.
-- **Cơ chế loại trừ linh hoạt:** Hỗ trợ tệp `.secretshieldignore` và chú thích nội tuyến `// secretshield:ignore`.
-- **Sẵn sàng CI/CD:** Kèm mẫu `.github/workflows/secretshield.yml` (exit code `2` để chặn Merge PR khi phát hiện rò rỉ).
+- **15 bộ luật chuyên sâu:** AWS Access Key, PEM Private Key, GitHub PAT, OpenAI/LLM Key, Stripe Key, GCP API Key, Slack Token/Webhook, Telegram Bot Token, Database URI có mật khẩu, JWT, npm Token, Discord Webhook, Azure Storage Connection String, Authorization Bearer Token và mật khẩu/khóa hardcode (cả trong code lẫn `.env` không dấu ngoặc).
+- **Shannon Entropy (`>= 3.85`):** Phát hiện chuỗi khóa ngẫu nhiên tùy chỉnh gắn với biến nhạy cảm.
+- **Quét Git Staged (`--staged`):** Quét các dòng mới thêm trong `git diff --cached` trước khi commit, tôn trọng `.secretshieldignore` và chú thích `// secretshield:ignore`.
+- **Xuất báo cáo SARIF 2.1.0, HTML & JSON:** Tự động che giấu bí mật (`AKIA...MPLE`) để không làm lộ khóa trong báo cáo.
 
 ## Cách chạy
-- **Giao diện Web:** Nhấp đúp `Mo_SecretShield.cmd` hoặc chạy `node server.js` rồi mở `http://127.0.0.1:4103`.
-- **Dòng lệnh (CLI):**
+- **Web UI:** Nhấp đúp `Mo_SecretShield.cmd` (hoặc chạy `node server.js --open` tại `http://127.0.0.1:4103`).
+- **CLI & Pre-commit:**
   ```bash
-  node cli.js samples/vulnerable-app.js
-  node cli.js . --html report.html
-  node cli.js . --json
+  node cli.js . --sarif results.sarif --html report.html
+  node cli.js --staged .
+  node cli.js samples/vulnerable-app.js --json
   ```
 - **Kiểm thử tự động:** `node --test`

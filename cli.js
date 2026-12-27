@@ -20,12 +20,24 @@ Exit codes:
 }
 
 const isStaged = args.includes("--staged");
-const target = isStaged ? (args[args.indexOf("--staged") + 1] && !args[args.indexOf("--staged") + 1].startsWith("--") ? args[args.indexOf("--staged") + 1] : ".") : args[0];
 const asJson = args.includes("--json");
-const htmlIdx = args.indexOf("--html");
-const htmlOut = htmlIdx !== -1 ? args[htmlIdx + 1] : null;
-const sarifIdx = args.indexOf("--sarif");
-const sarifOut = sarifIdx !== -1 ? args[sarifIdx + 1] : null;
+const valueFlagIndices = new Set();
+function getFlagVal(flag) {
+  const idx = args.indexOf(flag);
+  if (idx === -1 || !args[idx + 1]) return null;
+  valueFlagIndices.add(idx);
+  valueFlagIndices.add(idx + 1);
+  return args[idx + 1];
+}
+const htmlOut = getFlagVal("--html");
+const sarifOut = getFlagVal("--sarif");
+const positional = args.filter((a, i) => !valueFlagIndices.has(i) && !a.startsWith("-"));
+const target = positional[0] || (isStaged ? "." : null);
+
+if (!target) {
+  console.error("Error: Missing target directory or file.");
+  process.exit(3);
+}
 
 try {
   const report = isStaged ? scanGitStaged(target) : scanDirectory(target);

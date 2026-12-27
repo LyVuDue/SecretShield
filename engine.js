@@ -346,6 +346,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}th,td{b
 
 function scanGitStaged(repoDir = process.cwd()) {
   const root = path.resolve(repoDir);
+  const ignorePatterns = loadIgnorePatterns(root);
   let diff = "";
   try {
     diff = execFileSync("git", ["-C", root, "diff", "--cached", "-U0", "--no-color"], { encoding: "utf8", maxBuffer: 5 * 1024 * 1024 });
@@ -354,13 +355,15 @@ function scanGitStaged(repoDir = process.cwd()) {
   }
   const findings = [];
   let currentFile = "staged-diff";
+  let skipCurrentFile = false;
   let currentLine = 0;
   let scannedFiles = new Set();
 
   for (const rawLine of diff.split(/\r?\n/)) {
     if (rawLine.startsWith("+++ b/")) {
       currentFile = rawLine.slice(6).trim();
-      scannedFiles.add(currentFile);
+      skipCurrentFile = ignorePatterns.some((p) => currentFile.includes(p));
+      if (!skipCurrentFile) scannedFiles.add(currentFile);
       continue;
     }
     const hunk = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
@@ -370,6 +373,7 @@ function scanGitStaged(repoDir = process.cwd()) {
     }
     if (rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
       currentLine++;
+      if (skipCurrentFile) continue;
       const addedText = rawLine.slice(1);
       for (const f of scanText(addedText, currentFile)) {
         f.line = currentLine;
