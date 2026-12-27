@@ -67,26 +67,23 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && u.pathname === "/api/scan-dir") {
       const body = JSON.parse((await readBody(req)) || "{}");
-      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
-      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn thư mục." });
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "") || path.join(__dirname, "samples");
       return sendJson(res, 200, scanDirectory(rawPath));
     }
     if (req.method === "POST" && u.pathname === "/api/scan-staged") {
       const body = JSON.parse((await readBody(req)) || "{}");
-      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
-      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "") || __dirname;
       return sendJson(res, 200, scanGitStaged(rawPath));
     }
     if (req.method === "POST" && u.pathname === "/api/scan-history") {
       const body = JSON.parse((await readBody(req)) || "{}");
-      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
-      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "") || __dirname;
       return sendJson(res, 200, scanGitHistory(rawPath, body.maxCommits || 25));
     }
     if (req.method === "POST" && u.pathname === "/api/install-hook") {
       const body = JSON.parse((await readBody(req)) || "{}");
       const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
-      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git cần cài hook." });
       return sendJson(res, 200, installPreCommitHook(rawPath));
     }
     if (req.method === "POST" && u.pathname === "/api/export-sarif") {

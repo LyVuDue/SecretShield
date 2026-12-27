@@ -524,10 +524,13 @@ function scanGitHistory(repoDir = process.cwd(), maxCommits = 25) {
 }
 
 function installPreCommitHook(repoDir = process.cwd()) {
-  const root = path.resolve(repoDir);
-  const gitDir = path.join(root, ".git");
-  if (!fs.existsSync(gitDir)) {
-    throw new Error(`Thư mục chưa khởi tạo Git (.git không tồn tại): ${root}`);
+  const startDir = path.resolve(repoDir);
+  let gitDir = "";
+  try {
+    const resolved = execFileSync("git", ["-C", startDir, "rev-parse", "--git-dir"], { encoding: "utf8" }).trim();
+    gitDir = path.resolve(startDir, resolved);
+  } catch {
+    throw new Error(`Thư mục không nằm trong kho Git hợp lệ: ${startDir}`);
   }
   const hooksDir = path.join(gitDir, "hooks");
   fs.mkdirSync(hooksDir, { recursive: true });
