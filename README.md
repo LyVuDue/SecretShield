@@ -1,19 +1,24 @@
 # SecretShield — DevSecOps Secret & API Key Leak Scanner
 
-Công cụ quét rò rỉ khóa bí mật trong mã nguồn, tệp `.env` và `git diff --cached` (pre-commit), kết hợp **15 bộ luật Regex độ chính xác cao** cùng thuật toán **Shannon Entropy**, hỗ trợ xuất chuẩn **SARIF 2.1.0** cho GitHub Code Scanning.
+[![SecretShield Scan](https://github.com/LyVuDue/SecretShield/actions/workflows/secretshield.yml/badge.svg)](https://github.com/LyVuDue/SecretShield/actions/workflows/secretshield.yml)
+
+Công cụ quét rò rỉ khóa bí mật trong mã nguồn, tệp `.env`, `git diff --cached` (pre-commit) và **lịch sử Git (`git log -p`)**, kết hợp **15 bộ luật Regex** cùng **Shannon Entropy**, quản lý nợ kỹ thuật bằng **SHA-256 Baseline Fingerprinting** và xuất chuẩn **SARIF 2.1.0**.
+
+![SecretShield Architecture](docs/architecture.drawio.png)
 
 ## Tính năng chính
-- **15 bộ luật chuyên sâu:** AWS Access Key, PEM Private Key, GitHub PAT, OpenAI/LLM Key, Stripe Key, GCP API Key, Slack Token/Webhook, Telegram Bot Token, Database URI có mật khẩu, JWT, npm Token, Discord Webhook, Azure Storage Connection String, Authorization Bearer Token và mật khẩu/khóa hardcode (cả trong code lẫn `.env` không dấu ngoặc).
-- **Shannon Entropy (`>= 3.85`):** Phát hiện chuỗi khóa ngẫu nhiên tùy chỉnh gắn với biến nhạy cảm.
-- **Quét Git Staged (`--staged`):** Quét các dòng mới thêm trong `git diff --cached` trước khi commit, tôn trọng `.secretshieldignore` và chú thích `// secretshield:ignore`.
-- **Xuất báo cáo SARIF 2.1.0, HTML & JSON:** Tự động che giấu bí mật (`AKIA...MPLE`) để không làm lộ khóa trong báo cáo.
+- **Quét 3 tầng mã nguồn:** Thư mục hiện tại, `git diff --cached` (`--staged`), và lịch sử commit đã xóa (`--git-history` / `git log -p`).
+- **Tự động cài đặt Git Hook (`--install-hook`):** Gắn trực tiếp chốt chặn vào `.git/hooks/pre-commit` để ngăn lập trình viên commit nhầm khóa bí mật.
+- **Baseline Fingerprinting (`--create-baseline` / `--baseline`):** Băm SHA-256 các phát hiện cũ đã rà soát để CI/CD chỉ chặn rò rỉ *mới phát sinh*.
+- **15 bộ luật + Shannon Entropy (`>= 3.85`) + Xuất SARIF 2.1.0:** Hỗ trợ GitHub Code Scanning và tự động che giấu bí mật (`AKIA...MPLE`).
 
 ## Cách chạy
-- **Web UI:** Nhấp đúp `Mo_SecretShield.cmd` (hoặc chạy `node server.js --open` tại `http://127.0.0.1:4103`).
-- **CLI & Pre-commit:**
+- **Web UI:** Nhấp đúp `Mo_SecretShield.cmd` (hoặc `node server.js --open` tại `http://127.0.0.1:4103`).
+- **CLI & DevSecOps:**
   ```bash
-  node cli.js . --sarif results.sarif --html report.html
-  node cli.js --staged .
-  node cli.js samples/vulnerable-app.js --json
+  node cli.js --install-hook .
+  node cli.js --git-history . --commits 50
+  node cli.js . --create-baseline .secretshield-baseline.json
+  node cli.js . --baseline .secretshield-baseline.json --sarif results.sarif
   ```
 - **Kiểm thử tự động:** `node --test`

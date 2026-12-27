@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 
 /**
@@ -433,4 +434,133 @@ function renderSarifReport(report) {
   };
 }
 
-module.exports = { scanText, scanDirectory, scanGitStaged, shannonEntropy, maskSecret, summarizeReport, renderHtmlReport, renderSarifReport };
+function computeFindingFingerprint(f) {
+  return crypto
+    .createHash("sha256")
+    .update(`${f.ruleId}|${f.file}|${f.maskedMatch}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+function buildBaselineObject(report) {
+  const fingerprints = {};
+  for (const f of report.findings || []) {
+    fingerprints[computeFindingFingerprint(f)] = {
+      ruleId: f.ruleId,
+      file: f.file,
+      line: f.line,
+    };
+  }
+  return {
+    version: 1,
+    createdAt: new Date().toISOString(),
+    count: Object.keys(fingerprints).length,
+    fingerprints,
+  };
+}
+
+function filterReportByBaseline(report, baselineObj) {
+  const known = (baselineObj && baselineObj.fingerprints) || {};
+  const kept = (report.findings || []).filter((f) => !(computeFindingFingerprint(f) in known));
+  const suppressedCount = (report.findings || []).length - kept.length;
+  const next = summarizeReport(report.meta.target, report.meta.scannedFiles, report.meta.skippedFiles, kept);
+  next.summary.baselinedSuppressed = suppressedCount;
+  return next;
+}
+
+function scanGitHistory(repoDir = process.cwd(), maxCommits = 25) {
+  const root = path.resolve(repoDir);
+  const ignorePatterns = loadIgnorePatterns(root);
+  const limit = Math.max(1, Math.min(200, Number(maxCommits) || 25));
+  let logPatch = "";
+  try {
+    logPatch = execFileSync("git", ["-C", root, "log", "-p", `-n`, String(limit), "-U0", "--no-color"], {
+      encoding: "utf8",
+      maxBuffer: 12 * 1024 * 1024,
+    });
+  } catch (err) {
+    throw new Error(`Không thể đọc lịch sử Git tại ${root}: ${err.message}`);
+  }
+
+  const findings = [];
+  const seen = new Set();
+  let currentCommit = "HEAD";
+  let currentFile = "git-history";
+  let skipFile = false;
+  let currentLine = 0;
+  let commitsScanned = 0;
+
+  for (const rawLine of logPatch.split(/\r?\n/)) {
+    const cm = rawLine.match(/^commit\s+([0-9a-f]{40})/i);
+    if (cm) {
+      currentCommit = cm[1].slice(0, 8);
+      commitsScanned++;
+      continue;
+    }
+    if (rawLine.startsWith("+++ b/")) {
+      currentFile = rawLine.slice(6).trim();
+      skipFile = ignorePatterns.some((p) => currentFile.includes(p));
+      continue;
+    }
+    const hunk = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
+    if (hunk) {
+      currentLine = Number(hunk[1]) - 1;
+      continue;
+    }
+    if (rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
+      currentLine++;
+      if (skipFile) continue;
+      for (const f of scanText(rawLine.slice(1), `${currentFile}@${currentCommit}`)) {
+        f.line = currentLine;
+        f.commit = currentCommit;
+        const fp = computeFindingFingerprint(f);
+        if (seen.has(fp)) continue;
+        seen.add(fp);
+        findings.push(f);
+      }
+    }
+  }
+  return summarizeReport(`${root} (git history: ${commitsScanned} commits)`, commitsScanned, 0, findings);
+}
+
+function installPreCommitHook(repoDir = process.cwd()) {
+  const root = path.resolve(repoDir);
+  const gitDir = path.join(root, ".git");
+  if (!fs.existsSync(gitDir)) {
+    throw new Error(`Thư mục chưa khởi tạo Git (.git không tồn tại): ${root}`);
+  }
+  const hooksDir = path.join(gitDir, "hooks");
+  fs.mkdirSync(hooksDir, { recursive: true });
+  const hookPath = path.join(hooksDir, "pre-commit");
+  const cliAbs = path.join(__dirname, "cli.js").replace(/\\/g, "/");
+  const script = [
+    "#!/bin/sh",
+    "# Managed by SecretShield DevSecOps Pre-commit Guard",
+    `node "${cliAbs}" --staged .`,
+    "status=$?",
+    "if [ $status -ne 0 ]; then",
+    '  echo "[SecretShield] Commit blocked: detected secret leak in staged changes!"',
+    "  exit 1",
+    "fi",
+    "exit 0",
+    "",
+  ].join("\n");
+  fs.writeFileSync(hookPath, script, { mode: 0o755 });
+  return { installed: true, hookPath };
+}
+
+module.exports = {
+  scanText,
+  scanDirectory,
+  scanGitStaged,
+  scanGitHistory,
+  installPreCommitHook,
+  computeFindingFingerprint,
+  buildBaselineObject,
+  filterReportByBaseline,
+  shannonEntropy,
+  maskSecret,
+  summarizeReport,
+  renderHtmlReport,
+  renderSarifReport,
+};

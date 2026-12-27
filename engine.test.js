@@ -3,7 +3,59 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { scanText, scanDirectory, shannonEntropy, maskSecret, renderHtmlReport, renderSarifReport } = require("./engine");
+const fs = require("node:fs");
+const os = require("node:os");
+const { execFileSync } = require("node:child_process");
+const {
+  scanText,
+  scanDirectory,
+  scanGitHistory,
+  installPreCommitHook,
+  buildBaselineObject,
+  filterReportByBaseline,
+  shannonEntropy,
+  maskSecret,
+  renderHtmlReport,
+  renderSarifReport,
+} = require("./engine");
+
+test("scans deleted secrets in git commit history, installs pre-commit hook, and filters via baseline fingerprint", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ss-git-"));
+  try {
+    execFileSync("git", ["-C", tmp, "init", "-b", "main"]);
+    execFileSync("git", ["-C", tmp, "config", "user.email", "test@local"]);
+    execFileSync("git", ["-C", tmp, "config", "user.name", "Tester"]);
+
+    // Commit 1: accidentally commit AWS key
+    fs.writeFileSync(path.join(tmp, "app.js"), 'const k = "AKIAIOSFODNN7EXAMPLE";\n');
+    execFileSync("git", ["-C", tmp, "add", "."]);
+    execFileSync("git", ["-C", tmp, "commit", "-m", "leak"]);
+
+    // Commit 2: delete the key from HEAD
+    fs.writeFileSync(path.join(tmp, "app.js"), "const k = process.env.AWS_KEY;\n");
+    execFileSync("git", ["-C", tmp, "add", "."]);
+    execFileSync("git", ["-C", tmp, "commit", "-m", "remove leak"]);
+
+    // Current working tree is clean, but git history MUST still catch Commit 1!
+    assert.equal(scanDirectory(tmp).summary.totalFindings, 0);
+    const hist = scanGitHistory(tmp, 10);
+    assert.equal(hist.summary.totalFindings, 1);
+    assert.equal(hist.findings[0].ruleId, "SEC-AWS-KEY");
+
+    // Baseline suppresses known finding while keeping new ones
+    const base = buildBaselineObject(hist);
+    const filtered = filterReportByBaseline(hist, base);
+    assert.equal(filtered.summary.totalFindings, 0);
+    assert.equal(filtered.summary.baselinedSuppressed, 1);
+
+    // Pre-commit hook installation
+    const hook = installPreCommitHook(tmp);
+    assert.equal(hook.installed, true);
+    assert.ok(fs.existsSync(hook.hookPath));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 test("generates valid SARIF 2.1.0 output and detects Bearer/npm/Discord tokens", () => {
   const sample = [

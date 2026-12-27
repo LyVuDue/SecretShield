@@ -4,7 +4,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { scanText, scanDirectory, scanGitStaged, summarizeReport, renderHtmlReport, renderSarifReport } = require("./engine");
+const { scanText, scanDirectory, scanGitStaged, scanGitHistory, installPreCommitHook, summarizeReport, renderHtmlReport, renderSarifReport } = require("./engine");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT || 4103);
@@ -76,6 +76,18 @@ const server = http.createServer(async (req, res) => {
       const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
       if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
       return sendJson(res, 200, scanGitStaged(rawPath));
+    }
+    if (req.method === "POST" && u.pathname === "/api/scan-history") {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
+      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      return sendJson(res, 200, scanGitHistory(rawPath, body.maxCommits || 25));
+    }
+    if (req.method === "POST" && u.pathname === "/api/install-hook") {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
+      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn repo Git." });
+      return sendJson(res, 200, installPreCommitHook(rawPath));
     }
     if (req.method === "POST" && u.pathname === "/api/export-sarif") {
       const body = JSON.parse((await readBody(req)) || "{}");

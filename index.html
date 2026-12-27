@@ -63,7 +63,9 @@
       <div class="row">
         <input id="dir-path" type="text" placeholder="Ví dụ: D:\DuAn_CNTT_ATTT\SecretShield\samples">
         <button class="primary" id="btn-scan-dir">Quét thư mục</button>
-        <button id="btn-scan-staged">Quét Git Staged (Pre-commit)</button>
+        <button id="btn-scan-staged">Quét Git Staged</button>
+        <button id="btn-scan-history">Quét Git History (git log -p)</button>
+        <button id="btn-install-hook">Cài Pre-commit Hook</button>
       </div>
     </section>
 
@@ -145,6 +147,16 @@
 
     $("btn-scan-dir").onclick = () => callApi("/api/scan-dir", { path: $("dir-path").value });
     $("btn-scan-staged").onclick = () => callApi("/api/scan-staged", { path: $("dir-path").value });
+    $("btn-scan-history").onclick = () => callApi("/api/scan-history", { path: $("dir-path").value, maxCommits: 25 });
+    $("btn-install-hook").onclick = async () => {
+      const res = await fetch("/api/install-hook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: $("dir-path").value }),
+      });
+      const d = await res.json();
+      alert(res.ok ? `Đã cài đặt pre-commit hook thành công:\n${d.hookPath}` : (d.error || "Lỗi cài hook"));
+    };
     $("btn-sarif").onclick = async () => {
       const res = await fetch("/api/export-sarif", {
         method: "POST",
