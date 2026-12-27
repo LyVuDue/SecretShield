@@ -1,0 +1,7 @@
+node_modules/
+*.log
+*.html
+!index.html
+*.sarif
+.secretshield-baseline.json
+.DS_Store

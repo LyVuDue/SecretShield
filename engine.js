@@ -13,7 +13,7 @@ const { execFileSync } = require("node:child_process");
 
 const SKIP_DIRS = new Set([
   ".git", "node_modules", "dist", "build", ".next", ".venv", "venv",
-  "__pycache__", "coverage", ".idea", ".vscode", "vendor", "target",
+  "__pycache__", "coverage", ".idea", ".vscode", ".agents", ".cache", "out", "rendercv_output", "vendor", "target",
 ]);
 
 const BINARY_EXTS = new Set([
@@ -135,7 +135,14 @@ const RULES = [
 ];
 
 const ENTROPY_ASSIGN_RE = /\b([A-Za-z0-9_]*(?:key|secret|token|auth|credential|passwd|password)[A-Za-z0-9_]*)\s*[:=]\s*(?:["']([A-Za-z0-9+/=_-]{20,120})["']|([A-Za-z0-9+/=_-]{20,120})(?=\s|$|#))/gi;
-const PLACEHOLDER_RE = /^(?:changeme|your[_-]|example|dummy|placeholder|test|xxx+|000+|123456|replace[_-]|<[^>]+>|\$\{[^}]+\}|process\.env\.|os\.environ|undefined|null|true|false)/i;
+const PLACEHOLDER_RE = /^(?:\*+|changeme|your[_-]|example|dummy|placeholder|test|xxx+|000+|123456|replace[_-]|<[^>]+>|\$\{[^}]+\}|process\.env\.|os\.environ|undefined|null|true|false)/i;
+
+function isUnquotedCodeRef(line, val) {
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(val)) return true;
+  if (/^\s*(?:const|let|var|return)\b/.test(line)) return true;
+  if (/[;,]\s*$/.test(line.trim())) return true;
+  return false;
+}
 
 function shannonEntropy(str) {
   if (!str) return 0;
@@ -189,9 +196,15 @@ function scanText(content, filePath = "inline-snippet.txt") {
       rule.regex.lastIndex = 0;
       let match;
       while ((match = rule.regex.exec(line)) !== null) {
-        const raw = rule.captureGroups
-          ? rule.captureGroups.map((idx) => match[idx]).find(Boolean)
-          : rule.captureGroup ? match[rule.captureGroup] : match[0];
+        let raw;
+        if (rule.captureGroups) {
+          const quoted = match[rule.captureGroups[0]];
+          const unquoted = match[rule.captureGroups[1]];
+          if (!quoted && unquoted && isUnquotedCodeRef(line, unquoted)) continue;
+          raw = quoted || unquoted;
+        } else {
+          raw = rule.captureGroup ? match[rule.captureGroup] : match[0];
+        }
         if (!raw || PLACEHOLDER_RE.test(raw)) continue;
         const key = `${i + 1}:${rule.id}:${raw}`;
         if (seenLineRule.has(key)) continue;
@@ -215,6 +228,7 @@ function scanText(content, filePath = "inline-snippet.txt") {
     let em;
     while ((em = ENTROPY_ASSIGN_RE.exec(line)) !== null) {
       const varName = em[1];
+      if (!em[2] && em[3] && isUnquotedCodeRef(line, em[3])) continue;
       const val = em[2] || em[3];
       if (!val || PLACEHOLDER_RE.test(val)) continue;
       const ent = shannonEntropy(val);

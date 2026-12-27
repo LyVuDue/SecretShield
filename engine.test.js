@@ -114,7 +114,11 @@ test("detects unquoted secrets in .env files while ignoring placeholders", () =>
 test("returns PASS on clean code with placeholders", () => {
   const clean = `
     const apiKey = process.env.API_KEY;
-    const password = "your_password_here";
+    const password = req.body.password;
+    const jwtSecret = config.jwtSecret;
+    self.api_secret = settings.API_SECRET
+    const masked = "********";
+    const placeholder = "your_password_here";
     const host = "127.0.0.1";
   `;
   const findings = scanText(clean, "clean.js");

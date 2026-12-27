@@ -137,55 +137,75 @@
     }
 
     async function callApi(url, payload) {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || "Lỗi quét");
-      render(data);
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error || "Lỗi quét");
+        render(data);
+      } catch {
+        alert("Không kết nối được server cục bộ. Hãy mở bằng Mo_SecretShield.cmd.");
+      }
     }
 
     $("btn-scan-dir").onclick = () => callApi("/api/scan-dir", { path: $("dir-path").value });
     $("btn-scan-staged").onclick = () => callApi("/api/scan-staged", { path: $("dir-path").value });
     $("btn-scan-history").onclick = () => callApi("/api/scan-history", { path: $("dir-path").value, maxCommits: 25 });
     $("btn-install-hook").onclick = async () => {
-      const res = await fetch("/api/install-hook", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: $("dir-path").value }),
-      });
-      const d = await res.json();
-      alert(res.ok ? `Đã cài đặt pre-commit hook thành công:\n${d.hookPath}` : (d.error || "Lỗi cài hook"));
+      try {
+        const res = await fetch("/api/install-hook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: $("dir-path").value }),
+        });
+        const d = await res.json();
+        alert(res.ok ? `Đã cài đặt pre-commit hook thành công:\n${d.hookPath}` : (d.error || "Lỗi cài hook"));
+      } catch {
+        alert("Không kết nối được server cục bộ. Hãy mở bằng Mo_SecretShield.cmd.");
+      }
     };
     $("btn-sarif").onclick = async () => {
-      const res = await fetch("/api/export-sarif", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report: currentReport }),
-      });
-      if (!res.ok) return alert("Không thể xuất SARIF.");
-      const url = URL.createObjectURL(new Blob([await res.text()], { type: "application/json" }));
-      const a = document.createElement("a"); a.href = url; a.download = "SecretShield.sarif"; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      try {
+        const res = await fetch("/api/export-sarif", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ report: currentReport }),
+        });
+        if (!res.ok) return alert("Không thể xuất SARIF.");
+        const url = URL.createObjectURL(new Blob([await res.text()], { type: "application/json" }));
+        const a = document.createElement("a"); a.href = url; a.download = "SecretShield.sarif"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        alert("Không kết nối được server cục bộ. Hãy mở bằng Mo_SecretShield.cmd.");
+      }
     };
     $("btn-scan-text").onclick = () => callApi("/api/scan-text", { code: $("code-input").value, filename: "pasted-snippet.js" });
     $("btn-demo").onclick = async () => {
-      const r = await fetch("/api/demo").then((x) => x.json());
-      $("code-input").value = r.content || "";
-      callApi("/api/scan-text", { code: r.content, filename: r.filename });
+      try {
+        const r = await fetch("/api/demo").then((x) => x.json());
+        $("code-input").value = r.content || "";
+        callApi("/api/scan-text", { code: r.content, filename: r.filename });
+      } catch {
+        alert("Không kết nối được server cục bộ. Hãy mở bằng Mo_SecretShield.cmd.");
+      }
     };
     $("btn-html").onclick = async () => {
-      const res = await fetch("/api/export-html", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report: currentReport }),
-      });
-      if (!res.ok) return alert("Không thể xuất báo cáo HTML.");
-      const url = URL.createObjectURL(new Blob([await res.text()], { type: "text/html" }));
-      const a = document.createElement("a"); a.href = url; a.download = "SecretShield-Report.html"; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      try {
+        const res = await fetch("/api/export-html", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ report: currentReport }),
+        });
+        if (!res.ok) return alert("Không thể xuất báo cáo HTML.");
+        const url = URL.createObjectURL(new Blob([await res.text()], { type: "text/html" }));
+        const a = document.createElement("a"); a.href = url; a.download = "SecretShield-Report.html"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        alert("Không kết nối được server cục bộ. Hãy mở bằng Mo_SecretShield.cmd.");
+      }
     };
     $("btn-json").onclick = () => {
       const url = URL.createObjectURL(new Blob([JSON.stringify(currentReport, null, 2)], { type: "application/json" }));
