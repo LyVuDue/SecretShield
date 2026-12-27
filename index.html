@@ -41,6 +41,7 @@
     .b-CRITICAL { background: rgba(239,68,68,.18); color: #fca5a5; border: 1px solid rgba(239,68,68,.4); }
     .b-HIGH { background: rgba(249,115,22,.18); color: #fdba74; border: 1px solid rgba(249,115,22,.4); }
     .b-MEDIUM { background: rgba(234,179,8,.18); color: #fde047; border: 1px solid rgba(234,179,8,.4); }
+    .b-LOW { background: rgba(56,189,248,.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,.4); }
     code { font-family: Consolas, monospace; font-size: 12px; color: #cbd5e1; }
     .empty { text-align: center; color: var(--muted); padding: 24px; }
   </style>
@@ -83,7 +84,7 @@
 
     <div class="kpis">
       <div class="kpi"><span>Trạng thái CI Gate</span><strong id="k-status">—</strong></div>
-      <div class="kpi"><span>Tệp đã quét</span><strong id="k-files">0</strong></div>
+      <div class="kpi"><span id="k-files-label">Tệp đã quét</span><strong id="k-files">0</strong></div>
       <div class="kpi"><span>Critical</span><strong id="k-crit" class="c-crit">0</strong></div>
       <div class="kpi"><span>High</span><strong id="k-high" class="c-high">0</strong></div>
       <div class="kpi"><span>Medium (Entropy/JWT)</span><strong id="k-med" class="c-med">0</strong></div>
@@ -116,6 +117,7 @@
       currentReport = r;
       $("k-status").textContent = r.summary.status;
       $("k-status").className = r.summary.status === "PASS" ? "c-ok" : "c-crit";
+      $("k-files-label").textContent = String(r.meta.target || "").includes("git history") ? "Commits đã quét" : "Tệp đã quét";
       $("k-files").textContent = r.meta.scannedFiles;
       $("k-crit").textContent = r.summary.counts.CRITICAL || 0;
       $("k-high").textContent = r.summary.counts.HIGH || 0;
