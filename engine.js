@@ -97,14 +97,14 @@ const RULES = [
     id: "SEC-HARDCODED-PASS",
     severity: "HIGH",
     title: "Hardcoded Password / Secret Assignment",
-    regex: /\b(?:password|passwd|pwd|db[_-]?pass(?:word)?|secret[_-]?key|jwt[_-]?secret|api[_-]?secret)\s*[:=]\s*["']([^"'\s]{8,64})["']/gi,
-    captureGroup: 1,
+    regex: /\b(?:password|passwd|pwd|db[_-]?pass(?:word)?|secret[_-]?key|jwt[_-]?secret|api[_-]?secret)\s*[:=]\s*(?:["']([^"'\s]{8,64})["']|([^\s"'#;,()]{8,64}))/gi,
+    captureGroups: [1, 2],
     remediation: "Thay thế giá trị hardcode bằng process.env.* và kiểm tra tệp .gitignore.",
   },
 ];
 
-const ENTROPY_ASSIGN_RE = /\b([A-Za-z0-9_]*(?:key|secret|token|auth|credential|passwd|password)[A-Za-z0-9_]*)\s*[:=]\s*["']([A-Za-z0-9+/=_-]{20,120})["']/gi;
-const PLACEHOLDER_RE = /^(?:changeme|your[_-]|example|dummy|placeholder|test|xxx+|000+|123456|replace[_-]|<[^>]+>|\$\{[^}]+\})/i;
+const ENTROPY_ASSIGN_RE = /\b([A-Za-z0-9_]*(?:key|secret|token|auth|credential|passwd|password)[A-Za-z0-9_]*)\s*[:=]\s*(?:["']([A-Za-z0-9+/=_-]{20,120})["']|([A-Za-z0-9+/=_-]{20,120})(?=\s|$|#))/gi;
+const PLACEHOLDER_RE = /^(?:changeme|your[_-]|example|dummy|placeholder|test|xxx+|000+|123456|replace[_-]|<[^>]+>|\$\{[^}]+\}|process\.env\.|os\.environ|undefined|null|true|false)/i;
 
 function shannonEntropy(str) {
   if (!str) return 0;
@@ -149,7 +149,9 @@ function scanText(content, filePath = "inline-snippet.txt") {
       rule.regex.lastIndex = 0;
       let match;
       while ((match = rule.regex.exec(line)) !== null) {
-        const raw = rule.captureGroup ? match[rule.captureGroup] : match[0];
+        const raw = rule.captureGroups
+          ? rule.captureGroups.map((idx) => match[idx]).find(Boolean)
+          : rule.captureGroup ? match[rule.captureGroup] : match[0];
         if (!raw || PLACEHOLDER_RE.test(raw)) continue;
         const key = `${i + 1}:${rule.id}:${raw}`;
         if (seenLineRule.has(key)) continue;
@@ -173,8 +175,8 @@ function scanText(content, filePath = "inline-snippet.txt") {
     let em;
     while ((em = ENTROPY_ASSIGN_RE.exec(line)) !== null) {
       const varName = em[1];
-      const val = em[2];
-      if (PLACEHOLDER_RE.test(val)) continue;
+      const val = em[2] || em[3];
+      if (!val || PLACEHOLDER_RE.test(val)) continue;
       const ent = shannonEntropy(val);
       if (ent < 3.85) continue;
       // Avoid duplicating if a specific rule already flagged this line + value

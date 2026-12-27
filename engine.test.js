@@ -28,6 +28,17 @@ test("detects AWS, GitHub PAT, DB URI, hardcoded secret, and high-entropy token 
   }
 });
 
+test("detects unquoted secrets in .env files while ignoring placeholders", () => {
+  const envContent = [
+    "DB_PASS=Sup3rS3cret2026!",
+    "JWT_SECRET=9f8e7d6c5b4a3210ZyXwVuTsRqPoNmLk",
+    "API_KEY=your_api_key_here",
+  ].join("\n");
+  const findings = scanText(envContent, ".env");
+  assert.ok(findings.length >= 2, `Expected >=2 findings on unquoted .env, got ${findings.length}`);
+  assert.ok(findings.every((f) => !f.maskedMatch.includes("your_api_key_here")));
+});
+
 test("returns PASS on clean code with placeholders", () => {
   const clean = `
     const apiKey = process.env.API_KEY;
