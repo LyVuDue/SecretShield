@@ -67,8 +67,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && u.pathname === "/api/scan-dir") {
       const body = JSON.parse((await readBody(req)) || "{}");
-      if (!body.path || !String(body.path).trim()) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn thư mục." });
-      return sendJson(res, 200, scanDirectory(String(body.path).trim()));
+      const rawPath = String(body.path || "").trim().replace(/^["']|["']$/g, "");
+      if (!rawPath) return sendJson(res, 400, { error: "Vui lòng nhập đường dẫn thư mục." });
+      return sendJson(res, 200, scanDirectory(rawPath));
     }
     if (req.method === "POST" && u.pathname === "/api/export-html") {
       const body = JSON.parse((await readBody(req)) || "{}");
@@ -97,8 +98,16 @@ function openBrowser(url) {
 }
 
 if (require.main === module) {
+  const url = `http://${HOST}:${PORT}`;
+  server.on("error", (err) => {
+    if (err.code === "EADDRINUSE") {
+      console.log(`SecretShield is already running at ${url}`);
+      if (process.argv.includes("--open")) openBrowser(url);
+      process.exit(0);
+    }
+    throw err;
+  });
   server.listen(PORT, HOST, () => {
-    const url = `http://${HOST}:${PORT}`;
     console.log(`SecretShield running at ${url}`);
     if (process.argv.includes("--open")) openBrowser(url);
   });
