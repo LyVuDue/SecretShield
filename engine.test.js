@@ -41,6 +41,8 @@ test("scans deleted secrets in git commit history, installs pre-commit hook, and
     const hist = scanGitHistory(tmp, 10);
     assert.equal(hist.summary.totalFindings, 1);
     assert.equal(hist.findings[0].ruleId, "SEC-AWS-KEY");
+    const histSarif = renderSarifReport(hist);
+    assert.equal(histSarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "app.js");
 
     // Baseline suppresses known finding while keeping new ones
     const base = buildBaselineObject(hist);

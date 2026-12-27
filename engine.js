@@ -162,8 +162,17 @@ function loadIgnorePatterns(rootDir) {
   return fs
     .readFileSync(ignoreFile, "utf8")
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.trim().replace(/\\/g, "/").replace(/\/+$/, ""))
     .filter((l) => l && !l.startsWith("#"));
+}
+
+function matchesIgnore(relPath, patterns) {
+  const norm = String(relPath || "").replace(/\\/g, "/");
+  const base = path.posix.basename(norm);
+  return patterns.some((p) => {
+    if (p.startsWith("*.")) return base.toLowerCase().endsWith(p.slice(1).toLowerCase());
+    return norm === p || base === p || norm.startsWith(p + "/") || norm.includes(p);
+  });
 }
 
 function scanText(content, filePath = "inline-snippet.txt") {
@@ -281,7 +290,7 @@ function scanDirectory(targetPath) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
-      if (ignorePatterns.some((p) => rel.includes(p))) {
+      if (matchesIgnore(rel, ignorePatterns)) {
         skippedFiles++;
         continue;
       }
@@ -363,7 +372,7 @@ function scanGitStaged(repoDir = process.cwd()) {
   for (const rawLine of diff.split(/\r?\n/)) {
     if (rawLine.startsWith("+++ b/")) {
       currentFile = rawLine.slice(6).trim();
-      skipCurrentFile = ignorePatterns.some((p) => currentFile.includes(p));
+      skipCurrentFile = matchesIgnore(currentFile, ignorePatterns);
       if (!skipCurrentFile) scannedFiles.add(currentFile);
       continue;
     }
@@ -416,19 +425,23 @@ function renderSarifReport(report) {
             rules: Array.from(ruleMap.values()),
           },
         },
-        results: (report.findings || []).map((f) => ({
-          ruleId: f.ruleId,
-          level: sevMap[f.severity] || "warning",
-          message: { text: `${f.title}: ${f.maskedMatch} (entropy=${f.entropy})` },
-          locations: [
-            {
-              physicalLocation: {
-                artifactLocation: { uri: f.file },
-                region: { startLine: Math.max(1, Number(f.line || 1)) },
+        results: (report.findings || []).map((f) => {
+          const cleanUri = String(f.file || "unknown").split("@")[0].replace(/\\/g, "/");
+          const commitSuffix = f.commit ? ` [commit ${f.commit}]` : "";
+          return {
+            ruleId: f.ruleId,
+            level: sevMap[f.severity] || "warning",
+            message: { text: `${f.title}: ${f.maskedMatch} (entropy=${f.entropy})${commitSuffix}` },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: cleanUri },
+                  region: { startLine: Math.max(1, Number(f.line || 1)) },
+                },
               },
-            },
-          ],
-        })),
+            ],
+          };
+        }),
       },
     ],
   };
@@ -499,7 +512,7 @@ function scanGitHistory(repoDir = process.cwd(), maxCommits = 25) {
     }
     if (rawLine.startsWith("+++ b/")) {
       currentFile = rawLine.slice(6).trim();
-      skipFile = ignorePatterns.some((p) => currentFile.includes(p));
+      skipFile = matchesIgnore(currentFile, ignorePatterns);
       continue;
     }
     const hunk = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
