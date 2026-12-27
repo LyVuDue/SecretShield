@@ -1,0 +1,315 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+/**
+ * SecretShield — DevSecOps Secret & API Key Leak Scanner
+ * Combines curated high-signal regex detectors + Shannon entropy heuristics.
+ * Zero external dependencies.
+ */
+
+const SKIP_DIRS = new Set([
+  ".git", "node_modules", "dist", "build", ".next", ".venv", "venv",
+  "__pycache__", "coverage", ".idea", ".vscode", "vendor", "target",
+]);
+
+const BINARY_EXTS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
+  ".tar", ".7z", ".rar", ".exe", ".dll", ".so", ".bin", ".woff", ".woff2",
+  ".ttf", ".mp3", ".mp4", ".mov", ".docx", ".xlsx", ".pptx", ".pkt",
+]);
+
+const MAX_FILE_BYTES = 1024 * 1024; // 1 MB per text file
+
+const RULES = [
+  {
+    id: "SEC-AWS-KEY",
+    severity: "CRITICAL",
+    title: "AWS Access Key ID",
+    regex: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
+    remediation: "Thu hồi ngay Access Key trên AWS IAM Console, kiểm tra CloudTrail và chuyển sang IAM Role / OIDC.",
+  },
+  {
+    id: "SEC-PRIVATE-KEY",
+    severity: "CRITICAL",
+    title: "Private Cryptographic Key (PEM)",
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g,
+    remediation: "Xóa khóa bí mật khỏi mã nguồn và git history (git filter-repo), tạo cặp khóa mới ngay lập tức.",
+  },
+  {
+    id: "SEC-GITHUB-PAT",
+    severity: "CRITICAL",
+    title: "GitHub Personal Access Token",
+    regex: /\b(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,82}|gho_[A-Za-z0-9]{36})\b/g,
+    remediation: "Thu hồi token tại GitHub Settings → Developer settings → Personal access tokens và dùng GitHub Secrets.",
+  },
+  {
+    id: "SEC-OPENAI-KEY",
+    severity: "CRITICAL",
+    title: "OpenAI / LLM API Key",
+    regex: /\b(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{24,64})\b/g,
+    remediation: "Rotate API key trên trang quản trị nhà cung cấp, nạp qua biến môi trường (.env không commit).",
+  },
+  {
+    id: "SEC-STRIPE-KEY",
+    severity: "CRITICAL",
+    title: "Stripe Secret / Restricted Key",
+    regex: /\b((?:sk|rk)_(?:live|test)_[0-9a-zA-Z]{20,})\b/g,
+    remediation: "Roll key ngay trong Stripe Dashboard và chỉ lưu trên secret manager của server backend.",
+  },
+  {
+    id: "SEC-GCP-KEY",
+    severity: "HIGH",
+    title: "Google Cloud / Firebase API Key",
+    regex: /\bAIza[0-9A-Za-z\-_]{35}\b/g,
+    remediation: "Giới hạn API key theo HTTP Referrer/IP hoặc thu hồi và tạo khóa mới trong Google Cloud Console.",
+  },
+  {
+    id: "SEC-SLACK-TOKEN",
+    severity: "HIGH",
+    title: "Slack Bot / User Token or Webhook",
+    regex: /\b(xox[baprs]-[0-9A-Za-z-]{10,48}|https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+)\b/g,
+    remediation: "Thu hồi token/webhook tại Slack App Dashboard và di chuyển sang biến môi trường CI/CD.",
+  },
+  {
+    id: "SEC-TELEGRAM-BOT",
+    severity: "HIGH",
+    title: "Telegram Bot API Token",
+    regex: /\b\d{8,11}:[A-Za-z0-9_-]{35}\b/g,
+    remediation: "Dùng /revoke trên @BotFather để cấp lại token mới và lưu vào biến môi trường.",
+  },
+  {
+    id: "SEC-DB-URI",
+    severity: "CRITICAL",
+    title: "Database Connection URI with Credentials",
+    regex: /\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqp):\/\/[^:\s"']+:[^@\s"']{4,}@[^\s"']+/gi,
+    remediation: "Tách mật khẩu khỏi chuỗi kết nối, đổi mật khẩu CSDL và dùng Secrets Manager / Vault.",
+  },
+  {
+    id: "SEC-JWT",
+    severity: "MEDIUM",
+    title: "Hardcoded JSON Web Token (JWT)",
+    regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    remediation: "Không hardcode JWT trong mã nguồn hoặc test fixture thật; sử dụng token sinh động lúc chạy.",
+  },
+  {
+    id: "SEC-HARDCODED-PASS",
+    severity: "HIGH",
+    title: "Hardcoded Password / Secret Assignment",
+    regex: /\b(?:password|passwd|pwd|db[_-]?pass(?:word)?|secret[_-]?key|jwt[_-]?secret|api[_-]?secret)\s*[:=]\s*["']([^"'\s]{8,64})["']/gi,
+    captureGroup: 1,
+    remediation: "Thay thế giá trị hardcode bằng process.env.* và kiểm tra tệp .gitignore.",
+  },
+];
+
+const ENTROPY_ASSIGN_RE = /\b([A-Za-z0-9_]*(?:key|secret|token|auth|credential|passwd|password)[A-Za-z0-9_]*)\s*[:=]\s*["']([A-Za-z0-9+/=_-]{20,120})["']/gi;
+const PLACEHOLDER_RE = /^(?:changeme|your[_-]|example|dummy|placeholder|test|xxx+|000+|123456|replace[_-]|<[^>]+>|\$\{[^}]+\})/i;
+
+function shannonEntropy(str) {
+  if (!str) return 0;
+  const freq = Object.create(null);
+  for (const ch of str) freq[ch] = (freq[ch] || 0) + 1;
+  let ent = 0;
+  const len = str.length;
+  for (const ch in freq) {
+    const p = freq[ch] / len;
+    ent -= p * Math.log2(p);
+  }
+  return ent;
+}
+
+function maskSecret(val) {
+  const s = String(val || "");
+  if (s.length <= 8) return "*".repeat(s.length);
+  return `${s.slice(0, 4)}...${s.slice(-4)} (len=${s.length})`;
+}
+
+function loadIgnorePatterns(rootDir) {
+  const ignoreFile = path.join(rootDir, ".secretshieldignore");
+  if (!fs.existsSync(ignoreFile)) return [];
+  return fs
+    .readFileSync(ignoreFile, "utf8")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+}
+
+function scanText(content, filePath = "inline-snippet.txt") {
+  const findings = [];
+  const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
+  const seenLineRule = new Set();
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || /secretshield:ignore/i.test(line)) continue;
+
+    // 1. Curated Regex Rules
+    for (const rule of RULES) {
+      rule.regex.lastIndex = 0;
+      let match;
+      while ((match = rule.regex.exec(line)) !== null) {
+        const raw = rule.captureGroup ? match[rule.captureGroup] : match[0];
+        if (!raw || PLACEHOLDER_RE.test(raw)) continue;
+        const key = `${i + 1}:${rule.id}:${raw}`;
+        if (seenLineRule.has(key)) continue;
+        seenLineRule.add(key);
+
+        findings.push({
+          ruleId: rule.id,
+          severity: rule.severity,
+          title: rule.title,
+          file: filePath,
+          line: i + 1,
+          maskedMatch: maskSecret(raw),
+          entropy: Number(shannonEntropy(raw).toFixed(2)),
+          remediation: rule.remediation,
+        });
+      }
+    }
+
+    // 2. High-Entropy Secret Heuristic
+    ENTROPY_ASSIGN_RE.lastIndex = 0;
+    let em;
+    while ((em = ENTROPY_ASSIGN_RE.exec(line)) !== null) {
+      const varName = em[1];
+      const val = em[2];
+      if (PLACEHOLDER_RE.test(val)) continue;
+      const ent = shannonEntropy(val);
+      if (ent < 3.85) continue;
+      // Avoid duplicating if a specific rule already flagged this line + value
+      const alreadyFlagged = findings.some((f) => f.line === i + 1 && f.maskedMatch === maskSecret(val));
+      if (alreadyFlagged) continue;
+
+      findings.push({
+        ruleId: "SEC-HIGH-ENTROPY",
+        severity: "MEDIUM",
+        title: `High-Entropy Secret Candidate (${varName})`,
+        file: filePath,
+        line: i + 1,
+        maskedMatch: maskSecret(val),
+        entropy: Number(ent.toFixed(2)),
+        remediation: "Xác minh xem chuỗi có phải bí mật thật không; nếu đúng hãy chuyển sang biến môi trường hoặc thêm '// secretshield:ignore' nếu là dữ liệu giả lập.",
+      });
+    }
+  }
+
+  return findings;
+}
+
+function summarizeReport(target, scannedFiles, skippedFiles, findings) {
+  const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+  findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9) || a.file.localeCompare(b.file) || a.line - b.line);
+  const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const f of findings) counts[f.severity] = (counts[f.severity] || 0) + 1;
+  const riskScore = Math.min(100, counts.CRITICAL * 35 + counts.HIGH * 20 + counts.MEDIUM * 10 + counts.LOW * 5);
+  return {
+    meta: {
+      target,
+      scannedFiles,
+      skippedFiles,
+      scannedAt: new Date().toISOString(),
+    },
+    summary: {
+      totalFindings: findings.length,
+      counts,
+      riskScore,
+      status: findings.length === 0 ? "PASS" : "FAIL",
+    },
+    findings,
+  };
+}
+
+function scanDirectory(targetPath) {
+  const root = path.resolve(targetPath);
+  if (!fs.existsSync(root)) throw new Error(`Đường dẫn không tồn tại: ${root}`);
+  const stat = fs.statSync(root);
+
+  if (stat.isFile()) {
+    const content = fs.readFileSync(root, "utf8");
+    return summarizeReport(root, 1, 0, scanText(content, path.basename(root)));
+  }
+
+  const ignorePatterns = loadIgnorePatterns(root);
+  const findings = [];
+  let scannedFiles = 0;
+  let skippedFiles = 0;
+
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      skippedFiles++;
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (ignorePatterns.some((p) => rel.includes(p))) {
+        skippedFiles++;
+        continue;
+      }
+      if (entry.isSymbolicLink()) {
+        skippedFiles++;
+        continue;
+      }
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) {
+          skippedFiles++;
+          continue;
+        }
+        stack.push(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const ext = path.extname(entry.name).toLowerCase();
+      if (BINARY_EXTS.has(ext)) {
+        skippedFiles++;
+        continue;
+      }
+      try {
+        const st = fs.statSync(full);
+        if (st.size > MAX_FILE_BYTES) {
+          skippedFiles++;
+          continue;
+        }
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) { // binary NUL check
+          skippedFiles++;
+          continue;
+        }
+        scannedFiles++;
+        findings.push(...scanText(buf.toString("utf8"), rel));
+      } catch {
+        skippedFiles++;
+      }
+    }
+  }
+
+  return summarizeReport(root, scannedFiles, skippedFiles, findings);
+}
+
+function renderHtmlReport(report) {
+  const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const rows = report.findings
+    .map(
+      (f) => `<tr><td><strong>${esc(f.severity)}</strong></td><td>${esc(f.ruleId)}</td>
+      <td><code>${esc(f.file)}:${f.line}</code></td>
+      <td><strong>${esc(f.title)}</strong><br><code>${esc(f.maskedMatch)}</code> (Entropy: ${f.entropy})</td>
+      <td>${esc(f.remediation)}</td></tr>`
+    )
+    .join("");
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>SecretShield DevSecOps Report</title>
+<style>body{font-family:Segoe UI,Arial,sans-serif;max-width:1120px;margin:24px auto;padding:0 16px;color:#0f172a}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:top}th{background:#0f172a;color:#fff}</style></head><body>
+<h1>SecretShield — Báo Cáo Quét Rò Rỉ Bí Mật Mã Nguồn (DevSecOps)</h1>
+<p>Mục tiêu: <code>${esc(report.meta.target)}</code> | Thời điểm: ${esc(report.meta.scannedAt)} | Tệp đã quét: ${report.meta.scannedFiles} | Trạng thái: <strong>${report.summary.status}</strong> (${report.summary.totalFindings} phát hiện, Risk: ${report.summary.riskScore}/100)</p>
+<table><thead><tr><th>Mức độ</th><th>Rule</th><th>Vị trí</th><th>Phát hiện (Đã che giấu)</th><th>Khuyến nghị xử lý</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Không phát hiện bí mật bị rò rỉ.</td></tr>'}</tbody></table>
+</body></html>`;
+}
+
+module.exports = { scanText, scanDirectory, shannonEntropy, maskSecret, summarizeReport, renderHtmlReport };
